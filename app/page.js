@@ -1,5 +1,12 @@
+'use client';
+
 import { useState, useRef } from 'react';
-import { supabase } from '../lib/supabase';
+import { createClient } from '@supabase/supabase-js';
+
+// Conexión directa a Supabase
+const supabaseUrl = 'https://jcnsepbalxyscxrsyade.supabase.co';
+const supabaseKey = 'sb_publishable_kVLvltX-K4yGF2VRPaGDaA_KBkmT78W';
+const supabase = createClient(supabaseUrl, supabaseKey);
 
 export default function BulkSender() {
   const [phoneListText, setPhoneListText] = useState('');
@@ -11,10 +18,8 @@ export default function BulkSender() {
   const [totalToSend, setTotalToSend] = useState(0);
   const fileInputRef = useRef(null);
 
-  // Pausa en milisegundos entre envíos (3 segundos)
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // Función para procesar y limpiar los números de teléfono
   const parsePhoneNumbers = () => {
     return phoneListText
       .split(/[\n,]+/)
@@ -22,7 +27,6 @@ export default function BulkSender() {
       .filter((p) => p.length >= 8);
   };
 
-  // Función de subida de imagen a Supabase Storage
   const uploadImageToSupabase = async (file) => {
     if (!file) return null;
     try {
@@ -48,7 +52,6 @@ export default function BulkSender() {
     }
   };
 
-  // Función principal de envío
   const handleStartSending = async (onlyFirstFive = false) => {
     const rawPhones = parsePhoneNumbers();
 
@@ -69,7 +72,6 @@ export default function BulkSender() {
     setTotalToSend(phonesToSend.length);
     setCurrentProgress(0);
 
-    // 1. Subir la imagen una sola vez
     let uploadedImageUrl = null;
     if (selectedFile) {
       setProgressLog((prev) => [...prev, '⏳ Subiendo imagen a la nube...']);
@@ -81,7 +83,6 @@ export default function BulkSender() {
       }
     }
 
-    // 2. Recorrer la lista con pausa de 3 segundos
     for (let i = 0; i < phonesToSend.length; i++) {
       const phone = phonesToSend[i];
       const targetPhone = phone.startsWith('54') ? `+${phone}` : `+549${phone}`;
@@ -108,7 +109,6 @@ export default function BulkSender() {
 
       setCurrentProgress(i + 1);
 
-      // Si no es el último, esperar 3 segundos antes del siguiente
       if (i < phonesToSend.length - 1) {
         await delay(3000);
       }
@@ -127,18 +127,17 @@ export default function BulkSender() {
           <span style={{ fontSize: '28px' }}>🚀</span>
           <div>
             <h2 style={{ margin: 0, color: '#fff' }}>WhatsApp Sender Pro</h2>
-            <p style={{ margin: 0, color: '#8892b0', fontSize: '14px' }}>Envío masivo seguro con imágenes y pausas anti-bloqueo</p>
+            <p style={{ margin: 0, color: '#8892b0', fontSize: '14px' }}>Envío seguro de a 5 con imágenes</p>
           </div>
         </div>
 
-        {/* 1. Lista de teléfonos */}
         <div style={styles.formGroup}>
           <label style={styles.label}>
             Lista de Teléfonos (detectados: <strong style={{ color: '#64ffda' }}>{detectedCount}</strong>)
           </label>
           <textarea
             style={styles.textarea}
-            rows={5}
+            rows={4}
             placeholder="Pegá los números acá, uno por renglón o separados por coma. Ejemplo:&#10;3512345678&#10;3518765432"
             value={phoneListText}
             onChange={(e) => setPhoneListText(e.target.value)}
@@ -146,20 +145,18 @@ export default function BulkSender() {
           />
         </div>
 
-        {/* 2. Mensaje de texto */}
         <div style={styles.formGroup}>
           <label style={styles.label}>Mensaje / Pie de foto</label>
           <textarea
             style={styles.textarea}
             rows={3}
-            placeholder="Escribí el texto de la promoción o aviso..."
+            placeholder="Escribí el texto de la promo o mensaje..."
             value={messageText}
             onChange={(e) => setMessageText(e.target.value)}
             disabled={isSending}
           />
         </div>
 
-        {/* 3. Adjuntar Imagen */}
         <div style={styles.formGroup}>
           <label style={styles.label}>Imagen adjunta (opcional)</label>
           <input
@@ -194,7 +191,6 @@ export default function BulkSender() {
           </div>
         </div>
 
-        {/* 4. Botones de acción */}
         <div style={{ display: 'flex', gap: '12px', marginTop: '20px' }}>
           <button
             style={{ ...styles.btnPrimary, background: '#ff9800' }}
@@ -213,12 +209,11 @@ export default function BulkSender() {
           </button>
         </div>
 
-        {/* 5. Consola de progreso en vivo */}
         {progressLog.length > 0 && (
           <div style={styles.logContainer}>
             <div style={{ color: '#a0aec0', fontSize: '12px', marginBottom: '8px' }}>Registro de envíos:</div>
             {progressLog.map((log, index) => (
-              <div key={index} style={{ fontSize: '13px', margin: '3px 0', fontFamily: 'monospace' }}>
+              <div key={index} style={{ fontSize: '13px', margin: '3px 0', fontFamily: 'monospace', color: '#e2e8f0' }}>
                 {log}
               </div>
             ))}
