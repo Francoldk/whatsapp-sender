@@ -1,212 +1,310 @@
-'use client';
+import { useState, useRef } from 'react';
+import { supabase } from '../lib/supabase';
 
-import { useState } from 'react';
+export default function BulkSender() {
+  const [phoneListText, setPhoneListText] = useState('');
+  const [messageText, setMessageText] = useState('');
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [isSending, setIsSending] = useState(false);
+  const [progressLog, setProgressLog] = useState([]);
+  const [currentProgress, setCurrentProgress] = useState(0);
+  const [totalToSend, setTotalToSend] = useState(0);
+  const fileInputRef = useRef(null);
 
-export default function Home() {
-  const [numerosTexto, setNumerosTexto] = useState('');
-  const [mensaje, setMensaje] = useState(
-    '¡Hola! Te comparto la información y la imagen adjunta. Cualquier duda quedo a disposición.'
-  );
-  const [archivo, setArchivo] = useState(null);
-  const [preview, setPreview] = useState(null);
-  const [enviados, setEnviados] = useState({});
-  const [estadoGlobal, setEstadoGlobal] = useState('');
+  // Pausa en milisegundos entre envíos (3 segundos)
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // Limpiar y separar números ingresados
-  const obtenerListaNumeros = () => {
-    return numerosTexto
-      .split(/[\n,;]+/)
-      .map((n) => n.replace(/\D/g, ''))
-      .filter((n) => n.length >= 8);
+  // Función para procesar y limpiar los números de teléfono
+  const parsePhoneNumbers = () => {
+    return phoneListText
+      .split(/[\n,]+/)
+      .map((p) => p.replace(/[^0-9]/g, ''))
+      .filter((p) => p.length >= 8);
   };
 
-  const listaNumeros = obtenerListaNumeros();
+  // Función de subida de imagen a Supabase Storage
+  const uploadImageToSupabase = async (file) => {
+    if (!file) return null;
+    try {
+      const fileExt = file.name.split('.').pop();
+      const fileName = `bulk_${Date.now()}.${fileExt}`;
+      const { error } = await supabase.storage
+        .from('chat-attachments')
+        .upload(fileName, file);
 
-  // Subida de imagen y copia al portapapeles
-  const handleImageChange = async (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      setArchivo(file);
-      setPreview(URL.createObjectURL(file));
-      
-      // En PC: intentar precargar la imagen en el portapapeles
-      if (window.ClipboardItem) {
-        try {
-          const item = new ClipboardItem({ [file.type]: file });
-          await navigator.clipboard.write([item]);
-          setEstadoGlobal('Imagen cargada y copiada al portapapeles (Pegala con Ctrl+V en WhatsApp Web).');
-        } catch {
-          setEstadoGlobal('Imagen cargada.');
-        }
+      if (error) {
+        console.error('Error al subir a Supabase:', error);
+        return null;
       }
+
+      const { data } = supabase.storage
+        .from('chat-attachments')
+        .getPublicUrl(fileName);
+
+      return data.publicUrl;
+    } catch (err) {
+      console.error(err);
+      return null;
     }
   };
 
-  // Enviar a un número específico
-  const enviarAContacto = async (num) => {
-    // 1. Si es celular y soporta compartir nativo
-    if (navigator.share && archivo && navigator.canShare && navigator.canShare({ files: [archivo] })) {
+  // Función principal de envío
+  const handleStartSending = async (onlyFirstFive = false) => {
+    const rawPhones = parsePhoneNumbers();
+
+    if (rawPhones.length === 0) {
+      alert('Ingresá al menos un número de teléfono válido.');
+      return;
+    }
+
+    if (!messageText.trim() && !selectedFile) {
+      alert('Ingresá un mensaje de texto o adjuntá una imagen.');
+      return;
+    }
+
+    const phonesToSend = onlyFirstFive ? rawPhones.slice(0, 5) : rawPhones;
+
+    setIsSending(true);
+    setProgressLog([]);
+    setTotalToSend(phonesToSend.length);
+    setCurrentProgress(0);
+
+    // 1. Subir la imagen una sola vez
+    let uploadedImageUrl = null;
+    if (selectedFile) {
+      setProgressLog((prev) => [...prev, '⏳ Subiendo imagen a la nube...']);
+      uploadedImageUrl = await uploadImageToSupabase(selectedFile);
+      if (!uploadedImageUrl) {
+        setProgressLog((prev) => [...prev, '⚠️ Error al subir imagen, se enviará solo texto.']);
+      } else {
+        setProgressLog((prev) => [...prev, '✅ Imagen lista en la nube.']);
+      }
+    }
+
+    // 2. Recorrer la lista con pausa de 3 segundos
+    for (let i = 0; i < phonesToSend.length; i++) {
+      const phone = phonesToSend[i];
+      const targetPhone = phone.startsWith('54') ? `+${phone}` : `+549${phone}`;
+
       try {
-        await navigator.share({
-          files: [archivo],
-          text: mensaje,
-          title: 'Compartir folleto',
+        const response = await fetch('https://whatsapp-server-qr.onrender.com/send-message', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: targetPhone,
+            message: messageText,
+            imageUrl: uploadedImageUrl
+          })
         });
-        setEnviados((prev) => ({ ...prev, [num]: true }));
-        return;
-      } catch (err) {
-        if (err.name === 'AbortError') return;
-      }
-    }
 
-    // 2. Abrir WhatsApp directamente con el texto
-    const textoCodificado = encodeURIComponent(mensaje);
-    const url = `https://wa.me/${num}?text=${textoCodificado}`;
-    
-    // Asegurar copiado de imagen al portapapeles si estamos en PC
-    if (archivo && window.ClipboardItem) {
-      try {
-        const item = new ClipboardItem({ [archivo.type]: archivo });
-        await navigator.clipboard.write([item]);
-      } catch {}
-    }
-
-    window.open(url, '_blank');
-    setEnviados((prev) => ({ ...prev, [num]: true }));
-  };
-
-  // Compartir general (abre WhatsApp para elegir contactos directos en el celu)
-  const compartirDirectoCelular = async () => {
-    if (navigator.share) {
-      try {
-        const shareData = { text: mensaje, title: 'Compartir' };
-        if (archivo && navigator.canShare && navigator.canShare({ files: [archivo] })) {
-          shareData.files = [archivo];
+        if (response.ok) {
+          setProgressLog((prev) => [...prev, `[${i + 1}/${phonesToSend.length}] ✅ Enviado a ${targetPhone}`]);
+        } else {
+          setProgressLog((prev) => [...prev, `[${i + 1}/${phonesToSend.length}] ❌ Falló envío a ${targetPhone}`]);
         }
-        await navigator.share(shareData);
       } catch (err) {
-        if (err.name !== 'AbortError') console.error(err);
+        setProgressLog((prev) => [...prev, `[${i + 1}/${phonesToSend.length}] ❌ Error de red con ${targetPhone}`]);
       }
-    } else {
-      const url = `https://wa.me/?text=${encodeURIComponent(mensaje)}`;
-      window.open(url, '_blank');
+
+      setCurrentProgress(i + 1);
+
+      // Si no es el último, esperar 3 segundos antes del siguiente
+      if (i < phonesToSend.length - 1) {
+        await delay(3000);
+      }
     }
+
+    setIsSending(false);
+    alert('¡Proceso de envío finalizado!');
   };
+
+  const detectedCount = parsePhoneNumbers().length;
 
   return (
-    <main className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-xl space-y-5">
-        
-        {/* Título */}
-        <div className="text-center space-y-1">
-          <h1 className="text-2xl font-bold text-emerald-400">Despachador Masivo WhatsApp</h1>
-          <p className="text-xs text-slate-400">Pegá tu lista de clientes y despachá uno a uno sin perder el hilo</p>
-        </div>
-
-        {/* Lista de Teléfonos */}
-        <div>
-          <div className="flex justify-between items-center mb-1">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Teléfonos (uno por línea o separados por coma)
-            </label>
-            <span className="text-xs font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800/40">
-              {listaNumeros.length} detectados
-            </span>
+    <div style={styles.container}>
+      <div style={styles.card}>
+        <div style={styles.header}>
+          <span style={{ fontSize: '28px' }}>🚀</span>
+          <div>
+            <h2 style={{ margin: 0, color: '#fff' }}>WhatsApp Sender Pro</h2>
+            <p style={{ margin: 0, color: '#8892b0', fontSize: '14px' }}>Envío masivo seguro con imágenes y pausas anti-bloqueo</p>
           </div>
+        </div>
+
+        {/* 1. Lista de teléfonos */}
+        <div style={styles.formGroup}>
+          <label style={styles.label}>
+            Lista de Teléfonos (detectados: <strong style={{ color: '#64ffda' }}>{detectedCount}</strong>)
+          </label>
           <textarea
-            rows={3}
-            placeholder="5493511234567&#10;5493517654321&#10;5491122334455"
-            value={numerosTexto}
-            onChange={(e) => setNumerosTexto(e.target.value)}
-            className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-xs font-mono"
+            style={styles.textarea}
+            rows={5}
+            placeholder="Pegá los números acá, uno por renglón o separados por coma. Ejemplo:&#10;3512345678&#10;3518765432"
+            value={phoneListText}
+            onChange={(e) => setPhoneListText(e.target.value)}
+            disabled={isSending}
           />
         </div>
 
-        {/* Mensaje */}
-        <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-            Mensaje Predefinido
-          </label>
+        {/* 2. Mensaje de texto */}
+        <div style={styles.formGroup}>
+          <label style={styles.label}>Mensaje / Pie de foto</label>
           <textarea
+            style={styles.textarea}
             rows={3}
-            value={mensaje}
-            onChange={(e) => setMensaje(e.target.value)}
-            className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-xs"
+            placeholder="Escribí el texto de la promoción o aviso..."
+            value={messageText}
+            onChange={(e) => setMessageText(e.target.value)}
+            disabled={isSending}
           />
         </div>
 
-        {/* Imagen */}
-        <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-            Imagen / Folleto
-          </label>
+        {/* 3. Adjuntar Imagen */}
+        <div style={styles.formGroup}>
+          <label style={styles.label}>Imagen adjunta (opcional)</label>
           <input
             type="file"
             accept="image/*"
-            onChange={handleImageChange}
-            className="block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer"
+            ref={fileInputRef}
+            style={{ display: 'none' }}
+            onChange={(e) => setSelectedFile(e.target.files[0])}
+            disabled={isSending}
           />
-          {preview && (
-            <div className="mt-2 rounded-lg overflow-hidden border border-slate-700 max-h-36 flex justify-center bg-slate-900">
-              <img src={preview} alt="Vista previa" className="object-contain h-36" />
-            </div>
-          )}
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              style={styles.btnSecondary}
+              disabled={isSending}
+            >
+              📷 {selectedFile ? 'Cambiar Imagen' : 'Seleccionar Imagen'}
+            </button>
+            {selectedFile && (
+              <span style={{ color: '#ffb86c', fontSize: '13px' }}>
+                📎 {selectedFile.name} (
+                <span
+                  style={{ color: '#ff5555', cursor: 'pointer', marginLeft: '4px' }}
+                  onClick={() => setSelectedFile(null)}
+                >
+                  quitar
+                </span>
+                )
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Estado global */}
-        {estadoGlobal && (
-          <p className="text-xs text-center text-emerald-400 bg-emerald-950/40 border border-emerald-800/50 p-2 rounded-lg">
-            {estadoGlobal}
-          </p>
-        )}
-
-        {/* Cola de Contactos */}
-        {listaNumeros.length > 0 ? (
-          <div className="space-y-2 pt-2 border-t border-slate-700">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Cola de Envíos
-            </p>
-            <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
-              {listaNumeros.map((num, idx) => {
-                const yaEnviado = enviados[num];
-                return (
-                  <div
-                    key={`${num}-${idx}`}
-                    className={`flex items-center justify-between p-2.5 rounded-lg border transition-all ${
-                      yaEnviado
-                        ? 'bg-slate-900/50 border-slate-800 opacity-60'
-                        : 'bg-slate-900 border-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-slate-400">#{idx + 1}</span>
-                      <span className="text-sm font-semibold text-white tracking-wide">+{num}</span>
-                    </div>
-
-                    <button
-                      onClick={() => enviarAContacto(num)}
-                      className={`text-xs px-3 py-1.5 rounded-md font-bold transition-all ${
-                        yaEnviado
-                          ? 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-                          : 'bg-emerald-500 hover:bg-emerald-600 text-slate-950 shadow-md'
-                      }`}
-                    >
-                      {yaEnviado ? '✓ Reenviar' : 'Enviar WhatsApp →'}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
+        {/* 4. Botones de acción */}
+        <div style={{ display: 'flex', gap: '12px', marginTop: '20px' }}>
           <button
-            onClick={compartirDirectoCelular}
-            className="w-full bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold py-3 px-4 rounded-xl shadow-lg"
+            style={{ ...styles.btnPrimary, background: '#ff9800' }}
+            onClick={() => handleStartSending(true)}
+            disabled={isSending || detectedCount === 0}
           >
-            Abrir Compartir General
+            {isSending ? 'Enviando...' : '⚡ Enviar a los Primeros 5'}
           </button>
+
+          <button
+            style={styles.btnPrimary}
+            onClick={() => handleStartSending(false)}
+            disabled={isSending || detectedCount === 0}
+          >
+            {isSending ? `Enviando (${currentProgress}/${totalToSend})...` : `🚀 Enviar a Todos (${detectedCount})`}
+          </button>
+        </div>
+
+        {/* 5. Consola de progreso en vivo */}
+        {progressLog.length > 0 && (
+          <div style={styles.logContainer}>
+            <div style={{ color: '#a0aec0', fontSize: '12px', marginBottom: '8px' }}>Registro de envíos:</div>
+            {progressLog.map((log, index) => (
+              <div key={index} style={{ fontSize: '13px', margin: '3px 0', fontFamily: 'monospace' }}>
+                {log}
+              </div>
+            ))}
+          </div>
         )}
       </div>
-    </main>
+    </div>
   );
 }
+
+const styles = {
+  container: {
+    minHeight: '100vh',
+    background: '#0f172a',
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: '20px',
+    fontFamily: 'Segoe UI, Roboto, Helvetica, sans-serif'
+  },
+  card: {
+    background: '#1e293b',
+    borderRadius: '12px',
+    padding: '30px',
+    width: '100%',
+    maxWidth: '560px',
+    boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+    border: '1px solid #334155'
+  },
+  header: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '14px',
+    marginBottom: '24px',
+    borderBottom: '1px solid #334155',
+    paddingBottom: '16px'
+  },
+  formGroup: {
+    marginBottom: '16px'
+  },
+  label: {
+    display: 'block',
+    color: '#cbd5e1',
+    fontSize: '13px',
+    fontWeight: '600',
+    marginBottom: '6px'
+  },
+  textarea: {
+    width: '100%',
+    boxSizing: 'border-box',
+    background: '#0f172a',
+    border: '1px solid #475569',
+    borderRadius: '8px',
+    color: '#fff',
+    padding: '12px',
+    fontSize: '14px',
+    outline: 'none',
+    resize: 'vertical'
+  },
+  btnPrimary: {
+    flex: 1,
+    padding: '12px',
+    background: '#2563eb',
+    color: '#fff',
+    border: 'none',
+    borderRadius: '8px',
+    cursor: 'pointer',
+    fontWeight: 'bold',
+    fontSize: '14px'
+  },
+  btnSecondary: {
+    padding: '10px 16px',
+    background: '#334155',
+    color: '#fff',
+    border: 'none',
+    borderRadius: '8px',
+    cursor: 'pointer',
+    fontSize: '13px'
+  },
+  logContainer: {
+    marginTop: '20px',
+    background: '#0a0f1d',
+    padding: '12px',
+    borderRadius: '8px',
+    maxHeight: '160px',
+    overflowY: 'auto',
+    border: '1px solid #1e293b'
+  }
+};
